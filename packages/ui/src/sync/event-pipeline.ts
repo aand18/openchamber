@@ -254,7 +254,7 @@ function buildGlobalEventWsUrl(lastEventId?: string): string {
 
 function openGlobalEventSocket(lastEventId?: string): RelayTunnelWebSocket {
   const url = buildGlobalEventWsUrl(lastEventId)
-  return openRuntimeWebSocket(url)
+  return openRuntimeWebSocket(url, undefined, { binaryType: 'arraybuffer' })
 }
 
 type DirectoryQueue = {
@@ -687,10 +687,10 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
       })
 
       socket.onmessage = (messageEvent) => {
+        // SAFETY: the relay, native, and direct-browser sockets deliver text frames as string and binary frames as ArrayBuffer.
+        if (!frames.push(messageEvent.data as string | ArrayBuffer)) return
         noteStreamActivity()
         streamErrorLogged = false
-        // SAFETY: the relay and native sockets deliver text frames as string and binary frames as ArrayBuffer (binaryType=arraybuffer).
-        frames.push(messageEvent.data as string | ArrayBuffer)
       }
 
       socket.onerror = () => {

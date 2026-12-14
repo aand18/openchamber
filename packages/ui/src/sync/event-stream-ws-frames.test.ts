@@ -34,6 +34,15 @@ const createRecorder = (expectedDispatches: number) => {
 }
 
 describe("createEventStreamWsFrameConsumer", () => {
+  test('counts liveness only for frames it can use', () => {
+    const { consumer } = createRecorder(1)
+    expect(consumer.push(JSON.stringify({ type: 'ready', scope: 'global' }))).toBe(true)
+    // An untagged binary frame is dropped, so it must not count as stream activity.
+    expect(consumer.push(Uint8Array.from([0x02, 0x00]).buffer)).toBe(false)
+    consumer.close()
+    expect(consumer.push(JSON.stringify({ type: 'ready', scope: 'global' }))).toBe(false)
+  })
+
   test("dispatches text frames by type, exactly as the socket handler did", () => {
     const { dispatches, consumer } = createRecorder(5)
     consumer.push(JSON.stringify({ type: "ready", scope: "global", cursor: "evt_9" }))

@@ -24,7 +24,7 @@ export interface EventStreamWsFrameHandlers {
 }
 
 export interface EventStreamWsFrameConsumer {
-  push(data: string | ArrayBuffer): void
+  push(data: string | ArrayBuffer): boolean
   close(): void
 }
 
@@ -60,11 +60,11 @@ export function createEventStreamWsFrameConsumer(handlers: EventStreamWsFrameHan
     handlers.onEventFrame(frame.eventId, frame.payload, frame.directory)
   }
 
-  const pushBinary = (bytes: Uint8Array<ArrayBuffer>) => {
-    if (closed || failed) return
+  const pushBinary = (bytes: Uint8Array<ArrayBuffer>): boolean => {
+    if (closed || failed) return false
     if (bytes.length === 0 || bytes[0] !== EVENT_STREAM_WS_DEFLATE_TAG) {
       console.warn("[event-pipeline] Dropped an untagged binary frame on the event stream")
-      return
+      return false
     }
     chain = chain.then(async () => {
       if (closed || failed) return
@@ -95,23 +95,24 @@ export function createEventStreamWsFrameConsumer(handlers: EventStreamWsFrameHan
         console.warn("[event-pipeline] Failed to inflate an event stream frame", error)
       }
     })
+    return true
   }
 
   const consumer: EventStreamWsFrameConsumer = {
     push(data) {
-      if (closed) return
+      if (closed) return false
       if (data instanceof ArrayBuffer) {
-        pushBinary(new Uint8Array(data))
-        return
+        return pushBinary(new Uint8Array(data))
       }
       let raw: JsonValue
       try {
         raw = JSON.parse(data)
       } catch (error) {
         console.warn("[event-pipeline] Failed to parse WS frame", error)
-        return
+        return true
       }
       dispatch(raw)
+      return true
     },
     close() {
       closed = true

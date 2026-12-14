@@ -7,6 +7,7 @@ import { createEventStreamFrameCompressor, type EventStreamFrameCompressor } fro
 interface GlobalBridgeOptions extends BridgeOptions {
   globalHub: GlobalMessageStreamHub;
   ownsGlobalHub: boolean;
+  createFrameCompressor?: (onError: (error: Error) => void) => EventStreamFrameCompressor;
 }
 
 function shouldTriggerUpstreamHealthCheck(upstream: UpstreamResponse | null) {
@@ -28,6 +29,7 @@ export function createGlobalMessageStreamWsBridge({
   processForwardedEventPayload,
   triggerHealthCheck,
   heartbeatIntervalMs,
+  createFrameCompressor = createEventStreamFrameCompressor,
 }: GlobalBridgeOptions) {
   const clients = new Set<StreamSocket>();
   const clientLastEventIds = new Map<StreamSocket, string>();
@@ -202,8 +204,13 @@ export function createGlobalMessageStreamWsBridge({
   }: { requestedLastEventId?: string; heartbeat?: WsHeartbeat; scopedGaps?: boolean; compresses?: boolean } = {}) => {
     if (scopedGaps) scopedGapClients.add(socket);
     if (compresses) {
-      compressors.set(socket, createEventStreamFrameCompressor((error) => {
+      compressors.set(socket, createFrameCompressor((error) => {
         console.warn('Message stream WS frame compression failed:', error);
+        try {
+          socket.close(1011, 'Message stream frame compression failed');
+        } catch {
+          void 0;
+        }
         removeClient(socket);
       }));
     }

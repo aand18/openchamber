@@ -6,7 +6,7 @@ import { getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import { nativeWebSocketHeaders, openNativeWebSocket } from './native-websocket';
 
-export const openRuntimeWebSocket = (url: string, protocols?: string[]): RelayTunnelWebSocket => {
+export const openRuntimeWebSocket = (url: string, protocols?: string[], options?: { binaryType?: 'blob' | 'arraybuffer' }): RelayTunnelWebSocket => {
   const relay = getActiveRelayTunnel();
   if (relay) {
     return relay.openWebSocket(wsUrlToTunnelPath(url), protocols);
@@ -18,5 +18,7 @@ export const openRuntimeWebSocket = (url: string, protocols?: string[]): RelayTu
       return openNativeWebSocket(url, scopedHeaders, protocols);
     }
   }
-  return wrapBrowserWebSocket(protocols ? new WebSocket(url, protocols) : new WebSocket(url));
+  const wrapped = wrapBrowserWebSocket(protocols ? new WebSocket(url, protocols) : new WebSocket(url));
+  if (options?.binaryType) wrapped.binaryType = options.binaryType;
+  return wrapped;
 };

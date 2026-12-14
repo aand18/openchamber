@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
 
 import { createGlobalUiEventBroadcaster, createMessageStreamWsRuntime } from './runtime.js';
+import { createGlobalMessageStreamWsBridge } from './global-ws-bridge.js';
 import { createGlobalMessageStreamHub } from './global-hub.js';
 import { createNotificationEmitterRuntime } from '../notifications/emitter-runtime.js';
 import { FrameReader } from './frame-reader.test-support.js';
@@ -231,6 +232,30 @@ it('compresses only while the data-saver setting is on, and only for announcing 
     for (const frame of onPlain.raw) expect(frame).toBeTypeOf('string');
   } finally {
     offSocket.close(); onCapable.close(); onPlain.close(); hub.stop(); await runtime.close();
+  }
+});
+
+it('closes a client socket when its frame compressor fails, so the client reconnects', async () => {
+  const hub = createGlobalMessageStreamHub({
+    buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
+    getOpenCodeAuthHeaders: () => ({}),
+    fetchImpl: async (_url, options) => createSseResponse({ signal: options.signal, holdOpen: true, blocks: [] }),
+  });
+  const bridge = createGlobalMessageStreamWsBridge({
+    globalHub: hub, ownsGlobalHub: false, wsClients: new Set(),
+    processForwardedEventPayload() {},
+    createFrameCompressor: (onError) => {
+      queueMicrotask(() => onError(new Error('deflate broke')));
+      return { send() {}, close() {} };
+    },
+  });
+  const socket = new FakeSocket();
+  try {
+    bridge.accept(socket, { compresses: true });
+    await expect.poll(() => socket.closeCalls.length).toBe(1);
+    expect(socket.closeCalls[0].code).toBe(1011);
+  } finally {
+    socket.close(); hub.stop();
   }
 });
 
