@@ -43,6 +43,7 @@ export interface MessageStreamWsRuntimeOptions extends UpstreamConnection, Omit<
   rejectWebSocketUpgrade: ReturnType<typeof createRequestSecurityRuntime>['rejectWebSocketUpgrade'];
   heartbeatIntervalMs?: number;
   globalEventHub?: GlobalMessageStreamHub | null;
+  isEventStreamDataSaverEnabled?: () => boolean;
 }
 
 const isRequestUrl = (value: unknown): value is string => typeof value === 'string';
@@ -101,6 +102,7 @@ export function createMessageStreamWsRuntime({
   upstreamReconnectDelayMs = DEFAULT_UPSTREAM_RECONNECT_DELAY_MS,
   fetchImpl = fetch,
   globalEventHub = null,
+  isEventStreamDataSaverEnabled = () => false,
 }: MessageStreamWsRuntimeOptions) {
   const wsServer = new WebSocketServer({
     noServer: true,
@@ -146,7 +148,7 @@ export function createMessageStreamWsRuntime({
         scopedGaps: requestUrl.searchParams.get('scopedGaps') === '1',
         requestedLastEventId,
         heartbeat,
-        compresses: compression.compresses,
+        compresses: compression.compresses && isEventStreamDataSaverEnabled(),
       });
       return;
     }

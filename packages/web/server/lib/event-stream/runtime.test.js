@@ -160,6 +160,7 @@ it('replays compressed frames in order to a reconnecting client with a valid cur
     uiAuthController: null, isRequestOriginAllowed: async () => true,
     rejectWebSocketUpgrade() {}, buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
     getOpenCodeAuthHeaders: () => ({}), processForwardedEventPayload() {},
+    isEventStreamDataSaverEnabled: () => true,
   });
   const plain = new FakeSocket();
   const compressed = new FakeSocket();
@@ -187,6 +188,49 @@ it('replays compressed frames in order to a reconnecting client with a valid cur
     expect(secondPass.slice(1).map(frame => frame.eventId)).toEqual(['evt_b', 'evt_c']);
   } finally {
     plain.close(); compressed.close(); resumed.close(); hub.stop(); await runtime.close();
+  }
+});
+
+it('compresses only while the data-saver setting is on, and only for announcing clients', async () => {
+  const hub = createGlobalMessageStreamHub({
+    buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
+    getOpenCodeAuthHeaders: () => ({}),
+    fetchImpl: async (_url, options) => createSseResponse({
+      signal: options.signal, holdOpen: true,
+      blocks: ['data: {"id":"evt_a","type":"first","properties":{}}\n\n'],
+    }),
+  });
+  let saverOn = false;
+  const runtime = createMessageStreamWsRuntime({
+    server: new EventEmitter(), globalEventHub: hub, wsClients: new Set(),
+    uiAuthController: null, isRequestOriginAllowed: async () => true,
+    rejectWebSocketUpgrade() {}, buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
+    getOpenCodeAuthHeaders: () => ({}), processForwardedEventPayload() {},
+    isEventStreamDataSaverEnabled: () => saverOn,
+  });
+  const offSocket = new FakeSocket();
+  const onCapable = new FakeSocket();
+  const onPlain = new FakeSocket();
+  try {
+    runtime.wsServer.emit('connection', offSocket, { url: '/api/global/event/ws?z=deflate-stream' });
+    await expect.poll(() => offSocket.raw.length).toBeGreaterThanOrEqual(2);
+    // Setting off: even an announcing client gets plain frames.
+    for (const frame of offSocket.raw) expect(frame).toBeTypeOf('string');
+
+    saverOn = true;
+    runtime.wsServer.emit('connection', onCapable, { url: '/api/global/event/ws?z=deflate-stream' });
+    runtime.wsServer.emit('connection', onPlain, { url: '/api/global/event/ws' });
+    // The late clients join after the event flowed, so their first frame is the
+    // ready frame; its type still proves the gate for this connection.
+    await expect.poll(() => onCapable.raw.length).toBeGreaterThanOrEqual(1);
+    for (const frame of onCapable.raw) expect(frame).toBeInstanceOf(Buffer);
+    const reader = new FrameReader();
+    const frames = await reader.pushAll(onCapable.raw);
+    expect(frames[0]).toMatchObject({ type: 'ready' });
+    await expect.poll(() => onPlain.raw.length).toBeGreaterThanOrEqual(1);
+    for (const frame of onPlain.raw) expect(frame).toBeTypeOf('string');
+  } finally {
+    offSocket.close(); onCapable.close(); onPlain.close(); hub.stop(); await runtime.close();
   }
 });
 

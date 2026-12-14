@@ -2,18 +2,20 @@ import type { JsonObject, StreamEvent } from './contracts.js';
 import { isJsonObject, isString } from './guards.js';
 
 export const DELTA_COALESCE_WINDOW_MS = 50;
+export const EVENT_STREAM_DATA_SAVER_COALESCE_WINDOW_MS = 200;
 const MAX_DELTA_COALESCE_WINDOW_MS = 1000;
 const DEFAULT_MAX_PENDING_CHARS = 64 * 1024;
 const DEFAULT_MAX_PENDING_KEYS = 64;
 const KEY_SEPARATOR = '\0';
 
-export function resolveDeltaCoalesceWindowMs(env: NodeJS.ProcessEnv = process.env, warn: (message: string) => void = console.warn) {
+export function resolveDeltaCoalesceWindowMs(env: NodeJS.ProcessEnv = process.env, warn: (message: string) => void = console.warn, dataSaverEnabled = false) {
+  const fallbackMs = dataSaverEnabled ? EVENT_STREAM_DATA_SAVER_COALESCE_WINDOW_MS : DELTA_COALESCE_WINDOW_MS;
   const raw = (env.OPENCHAMBER_EVENT_DELTA_COALESCE_MS ?? '').trim();
-  if (raw === '') return DELTA_COALESCE_WINDOW_MS;
+  if (raw === '') return fallbackMs;
   const value = Number(raw);
   if (!Number.isInteger(value) || value < 0 || value > MAX_DELTA_COALESCE_WINDOW_MS) {
     warn(`[event-stream] Ignoring OPENCHAMBER_EVENT_DELTA_COALESCE_MS=${JSON.stringify(raw)}: expected 0-${MAX_DELTA_COALESCE_WINDOW_MS}`);
-    return DELTA_COALESCE_WINDOW_MS;
+    return fallbackMs;
   }
   return value;
 }
@@ -49,7 +51,7 @@ const isObjectTimer = (timer: TimerHandle): timer is ReturnType<typeof setTimeou
 
 interface CoalescerOptions {
   emit: (event: StreamEvent) => void;
-  windowMs?: number;
+  windowMs?: number | (() => number);
   maxPendingChars?: number;
   maxPendingKeys?: number;
   now?: () => number;
@@ -59,13 +61,14 @@ interface CoalescerOptions {
 
 export function createDeltaCoalescer({
   emit,
-  windowMs = DELTA_COALESCE_WINDOW_MS,
+  windowMs,
   maxPendingChars = DEFAULT_MAX_PENDING_CHARS,
   maxPendingKeys = DEFAULT_MAX_PENDING_KEYS,
   now = Date.now,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
 }: CoalescerOptions) {
+  const resolveWindowMs = typeof windowMs === 'function' ? windowMs : () => windowMs ?? DELTA_COALESCE_WINDOW_MS;
   const pending = new Map<string, PendingDelta>();
   let pendingChars = 0;
   let lastDeltaEmitAt = Number.NEGATIVE_INFINITY;
@@ -98,7 +101,7 @@ export function createDeltaCoalescer({
 
   const armTimer = () => {
     if (timer !== null) return;
-    const delay = Math.max(0, lastDeltaEmitAt + windowMs - now());
+    const delay = Math.max(0, lastDeltaEmitAt + resolveWindowMs() - now());
     timer = setTimer(() => {
       timer = null;
       flush();
@@ -107,7 +110,7 @@ export function createDeltaCoalescer({
   };
 
   const push = (event: StreamEvent) => {
-    if (!(windowMs > 0 && isDeltaEvent(event))) {
+    if (!(resolveWindowMs() > 0 && isDeltaEvent(event))) {
       flush();
       emit(event);
       return;
@@ -128,7 +131,7 @@ export function createDeltaCoalescer({
     ].join(KEY_SEPARATOR);
     const existing = pending.get(key);
 
-    if (!existing && pending.size === 0 && now() - lastDeltaEmitAt >= windowMs) {
+    if (!existing && pending.size === 0 && now() - lastDeltaEmitAt >= resolveWindowMs()) {
       lastDeltaEmitAt = now();
       emit(event);
       return;

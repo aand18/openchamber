@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isMessageSearchEnabled } from './settings-helpers.js';
+import { isEventStreamDataSaverEnabled, isMessageSearchEnabled } from './settings-helpers.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
 import type { PreferenceFields } from './settings-files.js';
 import { SettingsWriteConflict } from './settings-file-state.js';
@@ -18,6 +18,7 @@ const MANAGED_PLUGIN_SETTINGS_KEYS = new Set(['fallbackModel', 'accountSwitchPro
 export interface SettingsChangeHandlers {
   onManagedPluginSettingsChanged?: (settings: SettingsDocument) => void;
   onMessageSearchEnabledChanged?: (enabled: boolean) => void;
+  onEventStreamDataSaverChanged?: (enabled: boolean) => void;
   onPermissionDefaultModeChanged?: (mode: SettingsDocument[string]) => void;
   onLastDirectoryChanged?: (directory: SettingsDocument[string]) => void;
   onOutboundProxyChanged?: (url: SettingsDocument[string]) => void;
@@ -25,7 +26,7 @@ export interface SettingsChangeHandlers {
 }
 
 export const createRuntimeSettingsApplier = ({
-  onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
+  onManagedPluginSettingsChanged, onMessageSearchEnabledChanged, onEventStreamDataSaverChanged,
   onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged, onProjectsChanged,
 }: Required<SettingsChangeHandlers>) => async (previous: SettingsDocument, next: SettingsDocument, changedKeys: string[]) => {
   if (changedKeys.some((key) => MANAGED_PLUGIN_SETTING.test(key) || MANAGED_PLUGIN_SETTINGS_KEYS.has(key))) {
@@ -34,6 +35,7 @@ export const createRuntimeSettingsApplier = ({
     });
   }
   if (changedKeys.includes('messageSearchEnabled')) onMessageSearchEnabledChanged(isMessageSearchEnabled(next));
+  if (changedKeys.includes('eventStreamDataSaver')) onEventStreamDataSaverChanged(isEventStreamDataSaverEnabled(next));
   if (changedKeys.includes('permissionDefaultMode') && next.permissionDefaultMode !== previous.permissionDefaultMode) {
     onPermissionDefaultModeChanged(next.permissionDefaultMode);
   }

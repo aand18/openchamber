@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createDeltaCoalescer, DELTA_COALESCE_WINDOW_MS, resolveDeltaCoalesceWindowMs } from './delta-coalescer.js';
+import { createDeltaCoalescer, DELTA_COALESCE_WINDOW_MS, EVENT_STREAM_DATA_SAVER_COALESCE_WINDOW_MS, resolveDeltaCoalesceWindowMs } from './delta-coalescer.js';
 
 let nextId = 0;
 
@@ -299,5 +299,30 @@ describe('resolveDeltaCoalesceWindowMs', () => {
       expect(resolveDeltaCoalesceWindowMs({ OPENCHAMBER_EVENT_DELTA_COALESCE_MS: value }, (message) => warnings.push(message))).toBe(DELTA_COALESCE_WINDOW_MS);
       expect(warnings).toHaveLength(1);
     }
+  });
+
+  it('raises the unset window to 200 ms only when the data-saver setting is on', () => {
+    expect(resolveDeltaCoalesceWindowMs({}, () => undefined, true)).toBe(EVENT_STREAM_DATA_SAVER_COALESCE_WINDOW_MS);
+    expect(resolveDeltaCoalesceWindowMs({}, () => undefined, false)).toBe(DELTA_COALESCE_WINDOW_MS);
+  });
+
+  it('lets the environment override the setting in both directions', () => {
+    expect(resolveDeltaCoalesceWindowMs({ OPENCHAMBER_EVENT_DELTA_COALESCE_MS: '0' }, () => undefined, true)).toBe(0);
+    expect(resolveDeltaCoalesceWindowMs({ OPENCHAMBER_EVENT_DELTA_COALESCE_MS: '100' }, () => undefined, true)).toBe(100);
+    // An unusable override counts as unset, so the setting still applies.
+    expect(resolveDeltaCoalesceWindowMs({ OPENCHAMBER_EVENT_DELTA_COALESCE_MS: 'fast' }, () => undefined, true)).toBe(EVENT_STREAM_DATA_SAVER_COALESCE_WINDOW_MS);
+  });
+});
+
+describe('delta coalescer window as a function', () => {
+  it('reads the window per decision, so the setting can change without a restart', () => {
+    const { coalescer, emitted, advance } = createHarness({ windowMs: () => 25 });
+    coalescer.push(delta(1, 'a'));
+    coalescer.push(delta(1, 'b'));
+
+    advance(24);
+    expect(emitted).toHaveLength(1);
+    advance(1);
+    expect(emitted).toHaveLength(2);
   });
 });

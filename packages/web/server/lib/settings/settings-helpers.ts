@@ -96,7 +96,7 @@ const ACCEPTED_BOOLEAN_KEYS = [
   'agentControlToolEnabled', 'agentScheduleToolEnabled', 'agentMemoryToolEnabled', 'agentMemoryDreamingEnabled',
   'agentKnowledgeToolEnabled', 'agentWorkflowToolEnabled', 'agentWorkflowAutoApprove', 'agentWorkflowAutoApproveLeads', 'agentNotifyToolEnabled',
   'agentRenderToolEnabled', 'agentImageToolEnabled', 'agentSecretToolEnabled', 'agentUsageToolEnabled', 'agentTerminalToolEnabled',
-  'agentActionsToolEnabled', 'leadsAutoCompact',
+  'agentActionsToolEnabled', 'leadsAutoCompact', 'eventStreamDataSaver',
 ] as const;
 
 const dreamingModelSchema = z.string().trim().refine((value) => value === '' || /^[^/\s]+\/\S+$/.test(value));
@@ -234,6 +234,8 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
   };
 
 export const isMessageSearchEnabled = (settings: SettingsDocument | null | undefined) => settings?.messageSearchEnabled !== false;
+
+export const isEventStreamDataSaverEnabled = (settings: SettingsDocument | null | undefined) => settings?.eventStreamDataSaver === true;
 
 export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies) => {
   const {

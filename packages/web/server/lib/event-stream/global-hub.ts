@@ -13,7 +13,7 @@ import type { TranslatedEvent } from './translate-v2.js';
 interface HubOptions extends UpstreamConnection {
   replayLimit?: number;
   replayByteLimit?: number;
-  deltaCoalesceWindowMs?: number;
+  deltaCoalesceWindowMs?: number | (() => number);
   isHiddenPayload?: (payload: JsonValue) => boolean;
   admitPayload?: (payload: JsonValue) => JsonValue[];
 }

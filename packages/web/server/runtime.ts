@@ -69,7 +69,7 @@ import { createOpenCodeAuthStateRuntime } from './lib/opencode/auth-state-runtim
 import { createProjectDirectoryRuntime } from './lib/projects/project-directory-runtime.js';
 import { createServerCanonicalPaths } from './lib/settings/canonical-paths.js';
 import { createSettingsNormalizationRuntime } from './lib/settings/settings-normalization-runtime.js';
-import { createSettingsHelpers, isMessageSearchEnabled, type SettingsDocument } from './lib/settings/settings-helpers.js';
+import { createSettingsHelpers, isEventStreamDataSaverEnabled, isMessageSearchEnabled, type SettingsDocument } from './lib/settings/settings-helpers.js';
 import { createThemeRuntime } from './lib/appearance/theme-runtime.js';
 import { createFeatureRoutesRuntime } from './lib/server-frame/feature-routes-runtime.js';
 import { createPluginSwitchStore } from './lib/opencode/plugin-switches.js';
@@ -576,6 +576,7 @@ const settingsRuntime = createSettingsRuntime({
   chatRoots: [path.join(OPENCHAMBER_USER_CONFIG_ROOT, 'chats'), OPENCHAMBER_CHATS_DIR],
   onManagedPluginSettingsChanged: () => managedConfigRuntime?.refreshManagedConfigFile(),
   onMessageSearchEnabledChanged: (enabled) => messageSearchRuntime.setEnabled(enabled),
+  onEventStreamDataSaverChanged: (enabled) => { eventStreamDataSaverEnabled = enabled; },
   onOutboundProxyChanged: applyOutboundProxySetting,
   onPermissionDefaultModeChanged: (mode) => {
     void spacesHost?.journey.changePermissionDefault(mode).catch((error) => {
@@ -592,6 +593,11 @@ const settingsRuntime = createSettingsRuntime({
 const readSettingsFromDiskMigrated: typeof settingsRuntime.readSettingsFromDiskMigrated = (...args) => settingsRuntime.readSettingsFromDiskMigrated(...args);
 const readSettingsFromDisk: typeof settingsRuntime.readSettingsFromDisk = (...args) => settingsRuntime.readSettingsFromDisk(...args);
 const readSettingsFromDiskStrict: typeof settingsRuntime.readSettingsFromDiskStrict = (...args) => settingsRuntime.readSettingsFromDiskStrict(...args);
+
+let eventStreamDataSaverEnabled = false;
+void readSettingsFromDisk().then((settings) => {
+  eventStreamDataSaverEnabled = isEventStreamDataSaverEnabled(settings);
+}).catch(() => undefined);
 const persistSettings: typeof settingsRuntime.persistSettings = (...args) => settingsRuntime.persistSettings(...args);
 
 const requestSecurityRuntime = createRequestSecurityRuntime({
@@ -1212,12 +1218,19 @@ const extensionServiceLifetime = createServiceLifetime({
 
 const hiddenSessions = createHiddenSessionRegistry();
 
+let warnedInvalidDeltaCoalesceEnv = false;
+const warnDeltaCoalesceEnvOnce = (message: string) => {
+  if (warnedInvalidDeltaCoalesceEnv) return;
+  warnedInvalidDeltaCoalesceEnv = true;
+  console.warn(message);
+};
+
 const globalMessageStreamHub = createGlobalMessageStreamHub({
   isHiddenPayload: hiddenSessions.isHiddenPayload, admitPayload: (payload) => quietCompaction.admit(stampOwnTurn(payload)),
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   upstreamStallTimeoutMs: getUpstreamStallTimeoutMs,
-  deltaCoalesceWindowMs: resolveDeltaCoalesceWindowMs(),
+  deltaCoalesceWindowMs: () => resolveDeltaCoalesceWindowMs(process.env, warnDeltaCoalesceEnvOnce, eventStreamDataSaverEnabled),
 });
 
 const sessionIndexRuntime = createSessionIndexRuntime({ buildOpenCodeUrl, getOpenCodeAuthHeaders, globalEventHub: globalMessageStreamHub, hiddenSessions, readArchiveOverlay: () => openChamberSessionService.archiveStore.getAll({ requireComplete: true }) });
@@ -2891,6 +2904,7 @@ async function main(options: WebUiServerOptions = {}) {
     processForwardedEventPayload,
     messageStreamWsClients: uiNotificationWsClients,
     upstreamStallTimeoutMs: getUpstreamStallTimeoutMs,
+    isEventStreamDataSaverEnabled: () => eventStreamDataSaverEnabled,
     terminalHeartbeatIntervalMs: TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS,
     terminalRebindWindowMs: TERMINAL_INPUT_WS_REBIND_WINDOW_MS,
     terminalMaxRebindsPerWindow: TERMINAL_INPUT_WS_MAX_REBINDS_PER_WINDOW,

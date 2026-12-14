@@ -133,6 +133,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
     chatRoots = [],
     onManagedPluginSettingsChanged = async () => {},
     onMessageSearchEnabledChanged = () => {},
+    onEventStreamDataSaverChanged = () => {},
     onPermissionDefaultModeChanged = () => {},
     onLastDirectoryChanged = () => {},
     onOutboundProxyChanged = () => {},
@@ -974,7 +975,7 @@ export const createSettingsRuntime = (deps: SettingsRuntimeDependencies) => {
   };
 
   const applyRuntimeSettings = createRuntimeSettingsApplier({
-    onManagedPluginSettingsChanged, onMessageSearchEnabledChanged,
+    onManagedPluginSettingsChanged, onMessageSearchEnabledChanged, onEventStreamDataSaverChanged,
     onPermissionDefaultModeChanged, onLastDirectoryChanged, onOutboundProxyChanged, onProjectsChanged: deps.onProjectsChanged ?? (() => {}),
   });
 

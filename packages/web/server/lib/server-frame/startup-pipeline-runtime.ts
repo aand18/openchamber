@@ -37,7 +37,7 @@ type PipelineOptions =
   & Pick<TerminalOptions, 'fs' | 'path' | 'buildAugmentedPath' | 'searchPathFor' | 'isExecutable' | 'broadcastUiEvent'>
   & Pick<TerminalOptions, 'app' | 'express' | 'uiAuthController' | 'isRequestOriginAllowed' | 'rejectWebSocketUpgrade'>
   & Required<Pick<MessageStreamWsRuntimeOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'globalEventHub' |
-    'processForwardedEventPayload' | 'triggerHealthCheck' | 'upstreamStallTimeoutMs'>>
+    'processForwardedEventPayload' | 'triggerHealthCheck' | 'upstreamStallTimeoutMs' | 'isEventStreamDataSaverEnabled'>>
   & {
     host: string | undefined;
     messageStreamWsClients: MessageStreamWsRuntimeOptions['wsClients'];
@@ -86,6 +86,7 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       messageStreamWsClients,
       triggerHealthCheck,
       upstreamStallTimeoutMs,
+      isEventStreamDataSaverEnabled,
       terminalHeartbeatIntervalMs,
       terminalRebindWindowMs,
       terminalMaxRebindsPerWindow,
@@ -161,6 +162,7 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       wsClients: messageStreamWsClients,
       triggerHealthCheck,
       upstreamStallTimeoutMs,
+      isEventStreamDataSaverEnabled,
     });
 
     setupProxy(app);
