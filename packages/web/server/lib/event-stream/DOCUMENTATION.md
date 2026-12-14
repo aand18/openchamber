@@ -35,6 +35,11 @@ This module contains the OpenChamber message-stream WebSocket protocol and runti
 - `sendMessageStreamWsEvent(socket, payload, options)`: sends an event frame with optional `eventId` and `directory`.
 - `serializeMessageStreamWsEvent(payload, options)` and `sendSerializedMessageStreamWsFrame(socket, frame)` separate encoding from per-socket delivery. Delivery retains ready-state and backpressure checks.
 
+### Frame compression
+- `EVENT_STREAM_WS_DEFLATE_TAG`: `0x01`, the first byte of every compressed frame; binary messages on a capable connection always start with it.
+- `createEventStreamFrameCompressor(onError)`: one deflate-9 stream per connection. Each `send` queues a serialized frame and delivers `[tag][deflate bytes]` through its callback after `Z_SYNC_FLUSH`; deliveries stay in send order. `onError` fires once when the stream fails; the bridge drops the client so it reconnects on a fresh stream.
+- `sendBytesToStreamWsFrame(socket, wireFrame)`: delivers compressed wire bytes through the same ready-state and backpressure checks as `sendSerializedMessageStreamWsFrame`. `StreamSocket.send` accepts strings and Buffers.
+
 ### Runtime helpers
 - `createGlobalMessageStreamHub(...)`: creates a shared `/global/event` upstream SSE hub with event/status subscribers and bounded event-id replay.
 - `createGlobalUiEventBroadcaster({ sseClients, wsClients, writeSseEvent })`: returns a broadcaster that fans out the same synthetic UI event to SSE and WS clients.
@@ -84,7 +89,8 @@ This module contains the OpenChamber message-stream WebSocket protocol and runti
 - Directory WS clients still attach one upstream `/event?directory=...` SSE reader per connection because directory streams are scoped.
 - If an upstream SSE stream stalls after the browser WS is already ready, the reader aborts that upstream fetch and reconnects upstream with `Last-Event-ID`, keeping the browser WS alive when recovery is fast.
 - When the shared global upstream reconnects, the global WS bridge sends a fresh `ready` frame to already-ready browser clients. The browser treats this as a reconnect edge and can run scoped state repair without requiring the browser WS to close.
-- A global WS client that announces `z=deflate-stream` is marked compression-capable for the life of its connection; the mark defaults to false, so a client that announces nothing is served exactly the frames it is served today. The per-connection frame compressor that consumes the mark is gated by the server-wide data-saver setting.
+- A global WS client that announces `z=deflate-stream` is marked compression-capable for the life of its connection; the mark defaults to false, so a client that announces nothing is served exactly the frames it is served today. A capable client receives every frame — events, `ready`, heartbeats, `upstream-unavailable` — as a binary `[0x01][deflate]` message on its own deflate-9 stream with context takeover across frames and `Z_SYNC_FLUSH` per message. A reconnect starts a fresh stream: replay frames re-compress through it and cursor semantics are unchanged. Two frames stay plain text on a capable connection: the initial-error frame (the socket closes right after it) and the backpressure warning (a hint the client reads independently of event order). A capable client dispatches text and binary frames separately, so both arrive as they always did.
+- A mid-stream compression failure is logged once and drops the client; the client reconnects on a fresh stream. Heartbeats ride the compressed stream on purpose: a client whose inflate breaks stops seeing liveness frames and reconnects through the existing timeout instead of losing events silently behind healthy heartbeats.
 - Health checks are reserved for initial upstream connect failures and explicit upstream-unavailable responses, not for ordinary stall recovery on an already-established stream.
 - Global synthetic events such as `openchamber:session-status`, `openchamber:session-activity`, `openchamber:notification`, and `openchamber:heartbeat` are preserved on the WS path.
 - An idle socket gets one data frame per heartbeat interval and nothing else: `openchamber:heartbeat` while the upstream is attached. The interval is the one the client asked for in `heartbeat` (the UI asks for 15 s, a phone for 30 s), or 15 s. While the hub has lost its upstream, an `upstreamAware` client gets `{ type: "upstream-unavailable" }` in its place, and gets it on connect when the outage is already running; the next `ready` ends the outage. A client that sends no `heartbeat` parameter is an older build that does not know the frame, so it hears nothing during an outage, as before, and its own liveness timeout reconnects it. The directory bridges take the interval but send heartbeats only while their reader is attached; they have no UI client.
@@ -114,6 +120,10 @@ Verified against a live server by dropping the socket every 150ms to 3s during a
 The directory WS bridge and the SSE proxy (`/api/global/event`, used by Capacitor) still forward unmerged events.
 
 ## Decisions
+
+### Why per-connection stream deflate and not per-frame gzip
+
+Per-frame gzip of these ~400 B frames measures 1.5x: the win is context across frames, which only a persistent stream keeps. A deflate-9 stream with context takeover and `Z_SYNC_FLUSH` per message measured 8.3x on the 2026-12-14 capture with no holdback and ~12-15 B per-message flush overhead. The terminal's per-frame gzip stays as it is: its snapshots are large and independent. The tag byte makes the wire format self-describing, as in the terminal protocol; binary-versus-text already separates the two kinds of message, the tag pins it.
 
 ### Why compression is a capability token the server honors, and not a socket extension
 
@@ -153,7 +163,7 @@ The busy status goes out with `session.execution.started`, before any event says
 - Keep global replay bounded; do not turn it into an unbounded event log.
 
 ## Testing
-- Run `bunx vitest run server/lib/event-stream` from `packages/web` for the whole module, including `delta-coalescer.test.js` and the resume-from-any-cursor cases in `global-hub.test.js`.
+- Run `bunx vitest run server/lib/event-stream` from `packages/web` for the whole module, including `delta-coalescer.test.js`, the resume-from-any-cursor cases in `global-hub.test.js`, and the frame-compressor round trip in `stream-compression.test.js`.
 - Run `bun test packages/web/server/lib/event-stream/protocol.test.js`
 - Run `bun test packages/web/server/lib/event-stream/translate-v2.test.js`
 - Run `bun test packages/web/server/lib/event-stream/upstream-reader.test.js`

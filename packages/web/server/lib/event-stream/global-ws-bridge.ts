@@ -1,7 +1,8 @@
-import { sendMessageStreamWsFrame, sendMessageStreamWsHeartbeat, sendSerializedMessageStreamWsFrame, serializeMessageStreamWsEvent } from './protocol.js';
+import { sendBytesToStreamWsFrame, sendMessageStreamWsFrame, sendSerializedMessageStreamWsFrame, serializeMessageStreamWsEvent } from './protocol.js';
 import type { BridgeOptions, GlobalReadyFrame, InitialStreamError, StreamSocket, WsHeartbeat } from './contracts.js';
 import type { GlobalMessageStreamHub, ReplayEntry } from './global-hub.js';
 import type { UpstreamResponse } from './upstream-reader.js';
+import { createEventStreamFrameCompressor, type EventStreamFrameCompressor } from './stream-compression.js';
 
 interface GlobalBridgeOptions extends BridgeOptions {
   globalHub: GlobalMessageStreamHub;
@@ -31,7 +32,7 @@ export function createGlobalMessageStreamWsBridge({
   const clients = new Set<StreamSocket>();
   const clientLastEventIds = new Map<StreamSocket, string>();
   const scopedGapClients = new WeakSet<StreamSocket>();
-  const compressedClients = new WeakSet<StreamSocket>();
+  const compressors = new Map<StreamSocket, EventStreamFrameCompressor>();
   const readyClients = new Set<StreamSocket>();
 
   const removeClient = (socket: StreamSocket) => {
@@ -39,11 +40,32 @@ export function createGlobalMessageStreamWsBridge({
     clientLastEventIds.delete(socket);
     readyClients.delete(socket);
     wsClients.delete(socket);
+    compressors.get(socket)?.close();
+    compressors.delete(socket);
+  };
+
+  const deliverSerialized = (socket: StreamSocket, serializedFrame: string): boolean => {
+    const compressor = compressors.get(socket);
+    if (!compressor) {
+      return sendSerializedMessageStreamWsFrame(socket, serializedFrame);
+    }
+    compressor.send(serializedFrame, (wireFrame) => {
+      sendBytesToStreamWsFrame(socket, wireFrame);
+    });
+    return true;
+  };
+
+  const deliverFrame = <T>(socket: StreamSocket, payload: T): boolean => {
+    try {
+      return deliverSerialized(socket, JSON.stringify(payload));
+    } catch {
+      return false;
+    }
   };
 
   const replayEvents = (socket: StreamSocket, entries: ReplayEntry[]) => {
     for (const entry of entries) {
-      const sent = sendSerializedMessageStreamWsFrame(socket, entry.serializedFrame);
+      const sent = deliverSerialized(socket, entry.serializedFrame);
       if (!sent) {
         removeClient(socket);
         return;
@@ -62,7 +84,7 @@ export function createGlobalMessageStreamWsBridge({
     if (replay === null) ready.replayReset = true;
     else if (requestedLastEventId) ready.replayed = true;
     if (!ready.replayed) ready.cursor = globalHub.cursor();
-    const sent = sendMessageStreamWsFrame(socket, ready);
+    const sent = deliverFrame(socket, ready);
     if (!sent) {
       removeClient(socket);
       return;
@@ -105,7 +127,7 @@ export function createGlobalMessageStreamWsBridge({
       if (!readyClients.has(socket)) {
         continue;
       }
-      const sent = sendSerializedMessageStreamWsFrame(socket, event.serialize());
+      const sent = deliverSerialized(socket, event.serialize());
       if (!sent) {
         removeClient(socket);
       }
@@ -118,7 +140,7 @@ export function createGlobalMessageStreamWsBridge({
         if (!readyClients.has(socket)) {
           continue;
         }
-        const sent = sendSerializedMessageStreamWsFrame(socket, serializedFrame);
+        const sent = deliverSerialized(socket, serializedFrame);
         if (!sent) {
           removeClient(socket);
         }
@@ -134,7 +156,7 @@ export function createGlobalMessageStreamWsBridge({
           continue;
         }
 
-        const sent = sendMessageStreamWsFrame(socket, {
+        const sent = deliverFrame(socket, {
           type: 'ready',
           scope: 'global',
           cursor: globalHub.cursor(),
@@ -170,7 +192,7 @@ export function createGlobalMessageStreamWsBridge({
     }
   });
 
-  const sendUpstreamUnavailable = (socket: StreamSocket) => sendMessageStreamWsFrame(socket, { type: 'upstream-unavailable' });
+  const sendUpstreamUnavailable = (socket: StreamSocket) => deliverFrame(socket, { type: 'upstream-unavailable' });
 
   const accept = (socket: StreamSocket, {
     requestedLastEventId = '',
@@ -179,10 +201,18 @@ export function createGlobalMessageStreamWsBridge({
     compresses = false,
   }: { requestedLastEventId?: string; heartbeat?: WsHeartbeat; scopedGaps?: boolean; compresses?: boolean } = {}) => {
     if (scopedGaps) scopedGapClients.add(socket);
-    if (compresses) compressedClients.add(socket);
+    if (compresses) {
+      compressors.set(socket, createEventStreamFrameCompressor((error) => {
+        console.warn('Message stream WS frame compression failed:', error);
+        removeClient(socket);
+      }));
+    }
     const heartbeatInterval = setInterval(() => {
       if (globalHub.isConnected()) {
-        sendMessageStreamWsHeartbeat(socket);
+        deliverSerialized(socket, serializeMessageStreamWsEvent(
+          { type: 'openchamber:heartbeat', timestamp: Date.now() },
+          { directory: 'global' },
+        ));
       } else if (heartbeat.upstreamAware) {
         sendUpstreamUnavailable(socket);
       }

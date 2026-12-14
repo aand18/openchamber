@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createGlobalUiEventBroadcaster, createMessageStreamWsRuntime } from './runtime.js';
 import { createGlobalMessageStreamHub } from './global-hub.js';
 import { createNotificationEmitterRuntime } from '../notifications/emitter-runtime.js';
+import { FrameReader } from './frame-reader.test-support.js';
 
 it('serializes a UI broadcast once per wire format and isolates failed clients', () => {
   let serializations = 0;
@@ -128,22 +129,64 @@ it('delivers plain JSON frames to a client that does not announce the compressio
     getOpenCodeAuthHeaders: () => ({}), processForwardedEventPayload() {},
   });
   const socket = new FakeSocket();
-  const rawFrames = [];
-  const send = socket.send.bind(socket);
-  socket.send = payload => {
-    rawFrames.push(payload);
-    send(payload);
-  };
   try {
     runtime.wsServer.emit('connection', socket, { url: '/api/global/event/ws' });
-    await expect.poll(() => rawFrames.length).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => socket.raw.length).toBeGreaterThanOrEqual(2);
     // The first frame is the ready frame, sent as a JSON text frame exactly as before.
-    expect(rawFrames[0]).toBeTypeOf('string');
-    expect(JSON.parse(rawFrames[0]).type).toBe('ready');
-    expect(rawFrames[1]).toBeTypeOf('string');
-    expect(JSON.parse(rawFrames[1]).eventId).toBe('first');
+    expect(socket.raw[0]).toBeTypeOf('string');
+    expect(JSON.parse(socket.raw[0]).type).toBe('ready');
+    expect(socket.raw[1]).toBeTypeOf('string');
+    expect(JSON.parse(socket.raw[1]).eventId).toBe('first');
   } finally {
     socket.close(); hub.stop(); await runtime.close();
+  }
+});
+
+it('replays compressed frames in order to a reconnecting client with a valid cursor', async () => {
+  const hub = createGlobalMessageStreamHub({
+    buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
+    getOpenCodeAuthHeaders: () => ({}),
+    fetchImpl: async (_url, options) => createSseResponse({
+      signal: options.signal, holdOpen: true,
+      blocks: [
+        'data: {"id":"evt_a","type":"first","properties":{}}\n\n',
+        'data: {"id":"evt_b","type":"second","properties":{}}\n\n',
+        'data: {"id":"evt_c","type":"third","properties":{}}\n\n',
+      ],
+    }),
+  });
+  const runtime = createMessageStreamWsRuntime({
+    server: new EventEmitter(), globalEventHub: hub, wsClients: new Set(),
+    uiAuthController: null, isRequestOriginAllowed: async () => true,
+    rejectWebSocketUpgrade() {}, buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
+    getOpenCodeAuthHeaders: () => ({}), processForwardedEventPayload() {},
+  });
+  const plain = new FakeSocket();
+  const compressed = new FakeSocket();
+  const resumed = new FakeSocket();
+  try {
+    runtime.wsServer.emit('connection', plain, { url: '/api/global/event/ws' });
+    runtime.wsServer.emit('connection', compressed, { url: '/api/global/event/ws?z=deflate-stream' });
+    await expect.poll(() => compressed.raw.filter(frame => frame instanceof Buffer).length).toBeGreaterThanOrEqual(4);
+    await expect.poll(() => plain.sent.filter(frame => frame.type === 'event').length).toBe(3);
+    // The capable client gets tagged binary frames; the uncapable one plain text.
+    for (const frame of compressed.raw) expect(frame).toBeInstanceOf(Buffer);
+    for (const frame of plain.raw) expect(frame).toBeTypeOf('string');
+
+    const reader = new FrameReader();
+    const firstPass = await reader.pushAll(compressed.raw);
+    expect(firstPass[0]).toMatchObject({ type: 'ready', scope: 'global' });
+    expect(firstPass.slice(1).map(frame => frame.eventId)).toEqual(['evt_a', 'evt_b', 'evt_c']);
+
+    // A reconnect with a valid cursor replays the tail through the fresh stream.
+    runtime.wsServer.emit('connection', resumed, { url: '/api/global/event/ws?z=deflate-stream&lastEventId=evt_a' });
+    await expect.poll(() => resumed.raw.filter(frame => frame instanceof Buffer).length).toBeGreaterThanOrEqual(2);
+    const resumedReader = new FrameReader();
+    const secondPass = await resumedReader.pushAll(resumed.raw);
+    expect(secondPass[0]).toMatchObject({ type: 'ready', replayed: true });
+    expect(secondPass.slice(1).map(frame => frame.eventId)).toEqual(['evt_b', 'evt_c']);
+  } finally {
+    plain.close(); compressed.close(); resumed.close(); hub.stop(); await runtime.close();
   }
 });
 
@@ -152,10 +195,13 @@ class FakeSocket extends EventEmitter {
     super();
     this.readyState = 1;
     this.sent = [];
+    this.raw = [];
     this.closeCalls = [];
   }
 
   send(payload) {
+    this.raw.push(payload);
+    if (Buffer.isBuffer(payload)) return;
     const frame = JSON.parse(payload);
     this.sent.push(frame);
     this.emit('frame', frame);

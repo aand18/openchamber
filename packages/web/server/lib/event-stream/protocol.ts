@@ -93,6 +93,14 @@ export function sendMessageStreamWsFrame<T>(socket: StreamSocket | null | undefi
 }
 
 export function sendSerializedMessageStreamWsFrame(socket: StreamSocket | null | undefined, serializedFrame: string) {
+  return deliverStreamWsFrame(socket, serializedFrame);
+}
+
+export function sendBytesToStreamWsFrame(socket: StreamSocket | null | undefined, wireFrame: Buffer) {
+  return deliverStreamWsFrame(socket, wireFrame);
+}
+
+function deliverStreamWsFrame(socket: StreamSocket | null | undefined, frame: string | Buffer) {
   if (!socket || socket.readyState !== 1) {
     return false;
   }
@@ -109,7 +117,7 @@ export function sendSerializedMessageStreamWsFrame(socket: StreamSocket | null |
   }
 
   try {
-    socket.send(serializedFrame);
+    socket.send(frame);
     const bufferedAfter = socket.bufferedAmount ?? 0;
     if (bufferedAfter > MESSAGE_STREAM_WS_MAX_BUFFERED_BYTES) {
       try {

@@ -34,7 +34,7 @@ export interface StreamSocket {
   readyState: number;
   bufferedAmount?: number;
   _ocBackpressureWarned?: boolean;
-  send: (frame: string) => void;
+  send: (frame: string | Buffer) => void;
   close: (code?: number, reason?: string) => void;
   on: (event: 'close' | 'error', handler: () => void) => void;
 }
