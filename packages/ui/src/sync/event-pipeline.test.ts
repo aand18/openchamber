@@ -647,6 +647,38 @@ describe("createEventPipeline over the WebSocket transport", () => {
     expect(delivered).toEqual([])
   })
 
+  test("announces the deflate-stream capability on the event WebSocket", async () => {
+    const paths: string[] = []
+    let socketOpened!: () => void
+    const opened = new Promise<void>((resolve) => { socketOpened = resolve })
+    const tunnel: RelayTunnelClient = {
+      async fetch() { throw new Error("the WebSocket transport must not fetch") },
+      openWebSocket(pathWithQuery) {
+        paths.push(pathWithQuery)
+        socketOpened()
+        return createFakeSocket()
+      },
+      getStatus: () => ({ state: "connected" }),
+      subscribeStatus: () => () => undefined,
+      retry: () => undefined,
+      close: () => undefined,
+    }
+    adoptRelayTunnel({ relayUrl: "wss://relay.test", serverId: "fixture", hostEncPubJwk: {} }, tunnel)
+    const pipeline = createEventPipeline({
+      sdk: createSdk([], () => undefined),
+      onEvents: () => undefined,
+      transport: "ws",
+      heartbeatTimeoutMs: 1_000,
+    })
+    try {
+      await opened
+      expect(paths[0]).toContain("/api/global/event/ws")
+      expect(paths[0]).toContain("z=deflate-stream")
+    } finally {
+      pipeline.cleanup()
+    }
+  })
+
   test("keeps a socket the server parked while OpenCode is away, and connects on its ready", async () => {
     const paths: string[] = []
     const sockets: RelayTunnelWebSocket[] = []

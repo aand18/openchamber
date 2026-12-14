@@ -1,4 +1,5 @@
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
+import { EVENT_STREAM_DEFLATE_CAPABILITY, eventStreamCompressionCapable } from "./event-stream-compression"
 
 const HEARTBEAT_INTERVAL_MS = 15_000
 const MOBILE_HEARTBEAT_INTERVAL_MS = 30_000
@@ -12,5 +13,6 @@ export const messageStreamStaleAfterMs = (): number =>
 
 export const globalEventWsQuery = (lastEventId: string | undefined, heartbeatIntervalMs: number) => {
   const heartbeat = String(heartbeatIntervalMs)
-  return lastEventId ? { heartbeat, lastEventId, scopedGaps: "1" } : { heartbeat, scopedGaps: "1" }
+  const base = lastEventId ? { heartbeat, lastEventId, scopedGaps: "1" } : { heartbeat, scopedGaps: "1" }
+  return eventStreamCompressionCapable() ? { ...base, z: EVENT_STREAM_DEFLATE_CAPABILITY } : base
 }

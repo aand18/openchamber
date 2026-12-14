@@ -6,6 +6,7 @@ import {
   MESSAGE_STREAM_WS_MAX_BUFFERED_BYTES,
   MESSAGE_STREAM_WS_BACKPRESSURE_WARN_BYTES,
   parseSseEventEnvelope,
+  resolveMessageStreamWsCompression,
   resolveMessageStreamWsHeartbeat,
   sendMessageStreamWsEvent,
   sendMessageStreamWsFrame,
@@ -24,6 +25,14 @@ describe('event stream protocol helpers', () => {
     expect(resolveMessageStreamWsHeartbeat('120000', 15_000)).toEqual({ intervalMs: 30_000, upstreamAware: true });
     expect(resolveMessageStreamWsHeartbeat('1000', 15_000)).toEqual({ intervalMs: 15_000, upstreamAware: true });
     expect(resolveMessageStreamWsHeartbeat('soon', 15_000)).toEqual({ intervalMs: 15_000, upstreamAware: true });
+  });
+
+  it('compresses only for a client that announces the deflate-stream capability', () => {
+    expect(resolveMessageStreamWsCompression('deflate-stream')).toEqual({ compresses: true });
+    // Every other value, including the terminal's boolean z=1, keeps plain frames.
+    expect(resolveMessageStreamWsCompression(null)).toEqual({ compresses: false });
+    expect(resolveMessageStreamWsCompression('1')).toEqual({ compresses: false });
+    expect(resolveMessageStreamWsCompression('gzip')).toEqual({ compresses: false });
   });
 
   it('reads the event id and directory out of a v2 payload', () => {

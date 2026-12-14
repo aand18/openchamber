@@ -112,6 +112,41 @@ it('reports a complete replay, and resets a cursor from before an upstream recon
   }
 });
 
+it('delivers plain JSON frames to a client that does not announce the compression capability', async () => {
+  const hub = createGlobalMessageStreamHub({
+    buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
+    getOpenCodeAuthHeaders: () => ({}),
+    fetchImpl: async (_url, options) => createSseResponse({
+      signal: options.signal, holdOpen: true,
+      blocks: ['data: {"id":"first","type":"first","properties":{}}\n\n'],
+    }),
+  });
+  const runtime = createMessageStreamWsRuntime({
+    server: new EventEmitter(), globalEventHub: hub, wsClients: new Set(),
+    uiAuthController: null, isRequestOriginAllowed: async () => true,
+    rejectWebSocketUpgrade() {}, buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
+    getOpenCodeAuthHeaders: () => ({}), processForwardedEventPayload() {},
+  });
+  const socket = new FakeSocket();
+  const rawFrames = [];
+  const send = socket.send.bind(socket);
+  socket.send = payload => {
+    rawFrames.push(payload);
+    send(payload);
+  };
+  try {
+    runtime.wsServer.emit('connection', socket, { url: '/api/global/event/ws' });
+    await expect.poll(() => rawFrames.length).toBeGreaterThanOrEqual(2);
+    // The first frame is the ready frame, sent as a JSON text frame exactly as before.
+    expect(rawFrames[0]).toBeTypeOf('string');
+    expect(JSON.parse(rawFrames[0]).type).toBe('ready');
+    expect(rawFrames[1]).toBeTypeOf('string');
+    expect(JSON.parse(rawFrames[1]).eventId).toBe('first');
+  } finally {
+    socket.close(); hub.stop(); await runtime.close();
+  }
+});
+
 class FakeSocket extends EventEmitter {
   constructor() {
     super();

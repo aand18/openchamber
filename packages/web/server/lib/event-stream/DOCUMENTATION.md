@@ -25,6 +25,9 @@ This module contains the OpenChamber message-stream WebSocket protocol and runti
 - `MESSAGE_STREAM_WS_HEARTBEAT_INTERVAL_MS`: 15 s, the default heartbeat interval for browser-facing WS connections.
 - `MESSAGE_STREAM_WS_MAX_HEARTBEAT_INTERVAL_MS`: 30 s, the longest interval a client may ask for.
 - `resolveMessageStreamWsHeartbeat(requested, defaultIntervalMs)`: reads the `heartbeat` query parameter (milliseconds) into `{ intervalMs, upstreamAware }`. The request is held between the default and 30 s; a client that sends the parameter at all is `upstreamAware`.
+- `MESSAGE_STREAM_WS_COMPRESSION_QUERY_PARAM`: `z`, the query parameter through which a client announces a compression capability.
+- `EVENT_STREAM_WS_DEFLATE_CAPABILITY`: `deflate-stream`, the only capability token the server honors.
+- `resolveMessageStreamWsCompression(requested)`: returns `{ compresses }`, true only when the announced value is exactly the deflate-stream token. Any other value, including the terminal's boolean `z=1`, keeps plain frames.
 - `MESSAGE_STREAM_WS_MAX_BUFFERED_BYTES`: 16 MiB of pending outbound bytes per client. A healthy client stays near 0, and the limit trips only when a client is far behind, which is what the value measures. Bursts in long agent sessions need the headroom.
 - `MESSAGE_STREAM_WS_BACKPRESSURE_WARN_BYTES`: 12 MiB, where the server sends one `backpressure` frame so the client can shed low-priority updates before the hard disconnect. The flag keeps the warning one-shot because repeated warnings would grow the buffer they warn about, and it resets once the buffer drains below the threshold.
 - `parseSseEventEnvelope(block)`: parses an SSE block into `{ eventId, directory, payload }`.
@@ -81,6 +84,7 @@ This module contains the OpenChamber message-stream WebSocket protocol and runti
 - Directory WS clients still attach one upstream `/event?directory=...` SSE reader per connection because directory streams are scoped.
 - If an upstream SSE stream stalls after the browser WS is already ready, the reader aborts that upstream fetch and reconnects upstream with `Last-Event-ID`, keeping the browser WS alive when recovery is fast.
 - When the shared global upstream reconnects, the global WS bridge sends a fresh `ready` frame to already-ready browser clients. The browser treats this as a reconnect edge and can run scoped state repair without requiring the browser WS to close.
+- A global WS client that announces `z=deflate-stream` is marked compression-capable for the life of its connection; the mark defaults to false, so a client that announces nothing is served exactly the frames it is served today. The per-connection frame compressor that consumes the mark is gated by the server-wide data-saver setting.
 - Health checks are reserved for initial upstream connect failures and explicit upstream-unavailable responses, not for ordinary stall recovery on an already-established stream.
 - Global synthetic events such as `openchamber:session-status`, `openchamber:session-activity`, `openchamber:notification`, and `openchamber:heartbeat` are preserved on the WS path.
 - An idle socket gets one data frame per heartbeat interval and nothing else: `openchamber:heartbeat` while the upstream is attached. The interval is the one the client asked for in `heartbeat` (the UI asks for 15 s, a phone for 30 s), or 15 s. While the hub has lost its upstream, an `upstreamAware` client gets `{ type: "upstream-unavailable" }` in its place, and gets it on connect when the outage is already running; the next `ready` ends the outage. A client that sends no `heartbeat` parameter is an older build that does not know the frame, so it hears nothing during an outage, as before, and its own liveness timeout reconnects it. The directory bridges take the interval but send heartbeats only while their reader is attached; they have no UI client.
@@ -110,6 +114,10 @@ Verified against a live server by dropping the socket every 150ms to 3s during a
 The directory WS bridge and the SSE proxy (`/api/global/event`, used by Capacitor) still forward unmerged events.
 
 ## Decisions
+
+### Why compression is a capability token the server honors, and not a socket extension
+
+The terminal's `z=1` marks per-frame gzip on its own protocol; the event stream generalizes the pattern with a named token (`z=deflate-stream`) so the codec is explicit and `z=1` stays a no-op here. permessage-deflate as a socket extension was rejected because relay clients ride a tunnel-emulated socket whose only real WS hop is server-to-host loopback: compressed bytes must sit inside the frame to cross the relay. The client announces the token when its runtime has Compression Streams, and the server decides whether to honor the announcement (data-saver setting, default off), so an old client or an off setting receives byte-identical plain frames with no settings round trip before the handshake.
 
 ### Why one heartbeat frame and not a raw ping beside it
 

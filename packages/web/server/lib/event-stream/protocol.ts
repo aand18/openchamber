@@ -6,9 +6,15 @@ export const MESSAGE_STREAM_DIRECTORY_WS_PATH = '/api/event/ws';
 export const MESSAGE_STREAM_WS_HEARTBEAT_INTERVAL_MS = 15 * 1000;
 export const MESSAGE_STREAM_WS_MAX_HEARTBEAT_INTERVAL_MS = 30 * 1000;
 export const MESSAGE_STREAM_WS_HEARTBEAT_QUERY_PARAM = 'heartbeat';
+export const MESSAGE_STREAM_WS_COMPRESSION_QUERY_PARAM = 'z';
+export const EVENT_STREAM_WS_DEFLATE_CAPABILITY = 'deflate-stream';
 export const MESSAGE_STREAM_WS_MAX_BUFFERED_BYTES = 16 * 1024 * 1024;
 
 export const MESSAGE_STREAM_WS_BACKPRESSURE_WARN_BYTES = 12 * 1024 * 1024;
+
+export function resolveMessageStreamWsCompression(requested: string | null) {
+  return { compresses: requested === EVENT_STREAM_WS_DEFLATE_CAPABILITY };
+}
 
 export function resolveMessageStreamWsHeartbeat(requested: string | null, defaultIntervalMs: number): WsHeartbeat {
   if (requested === null) return { intervalMs: defaultIntervalMs, upstreamAware: false };

@@ -13,8 +13,10 @@ import { parseRequestPathname } from '../terminal/terminal-ws-protocol.js';
 import {
   MESSAGE_STREAM_DIRECTORY_WS_PATH,
   MESSAGE_STREAM_GLOBAL_WS_PATH,
+  MESSAGE_STREAM_WS_COMPRESSION_QUERY_PARAM,
   MESSAGE_STREAM_WS_HEARTBEAT_INTERVAL_MS,
   MESSAGE_STREAM_WS_HEARTBEAT_QUERY_PARAM,
+  resolveMessageStreamWsCompression,
   resolveMessageStreamWsHeartbeat,
   serializeMessageStreamWsEvent,
   sendSerializedMessageStreamWsFrame,
@@ -135,12 +137,16 @@ export function createMessageStreamWsRuntime({
       requestUrl.searchParams.get(MESSAGE_STREAM_WS_HEARTBEAT_QUERY_PARAM),
       heartbeatIntervalMs,
     );
+    const compression = resolveMessageStreamWsCompression(
+      requestUrl.searchParams.get(MESSAGE_STREAM_WS_COMPRESSION_QUERY_PARAM),
+    );
 
     if (isGlobalStream) {
       globalBridge.accept(socket, {
         scopedGaps: requestUrl.searchParams.get('scopedGaps') === '1',
         requestedLastEventId,
         heartbeat,
+        compresses: compression.compresses,
       });
       return;
     }

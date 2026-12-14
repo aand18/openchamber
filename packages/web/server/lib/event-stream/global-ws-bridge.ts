@@ -31,6 +31,7 @@ export function createGlobalMessageStreamWsBridge({
   const clients = new Set<StreamSocket>();
   const clientLastEventIds = new Map<StreamSocket, string>();
   const scopedGapClients = new WeakSet<StreamSocket>();
+  const compressedClients = new WeakSet<StreamSocket>();
   const readyClients = new Set<StreamSocket>();
 
   const removeClient = (socket: StreamSocket) => {
@@ -175,8 +176,10 @@ export function createGlobalMessageStreamWsBridge({
     requestedLastEventId = '',
     scopedGaps = false,
     heartbeat = { intervalMs: heartbeatIntervalMs, upstreamAware: false },
-  }: { requestedLastEventId?: string; heartbeat?: WsHeartbeat; scopedGaps?: boolean } = {}) => {
+    compresses = false,
+  }: { requestedLastEventId?: string; heartbeat?: WsHeartbeat; scopedGaps?: boolean; compresses?: boolean } = {}) => {
     if (scopedGaps) scopedGapClients.add(socket);
+    if (compresses) compressedClients.add(socket);
     const heartbeatInterval = setInterval(() => {
       if (globalHub.isConnected()) {
         sendMessageStreamWsHeartbeat(socket);
