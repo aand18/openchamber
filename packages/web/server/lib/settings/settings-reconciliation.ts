@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isEventStreamDataSaverEnabled, isMessageSearchEnabled } from './settings-helpers.js';
+import { isMessageSearchEnabled } from './settings-helpers.js';
 import type { SettingsDocument, createSettingsHelpers } from './settings-helpers.js';
 import type { PreferenceFields } from './settings-files.js';
 import { SettingsWriteConflict } from './settings-file-state.js';
@@ -35,7 +35,7 @@ export const createRuntimeSettingsApplier = ({
     });
   }
   if (changedKeys.includes('messageSearchEnabled')) onMessageSearchEnabledChanged(isMessageSearchEnabled(next));
-  if (changedKeys.includes('eventStreamDataSaver')) onEventStreamDataSaverChanged(isEventStreamDataSaverEnabled(next));
+  if (changedKeys.includes('eventStreamDataSaver')) onEventStreamDataSaverChanged(next.eventStreamDataSaver === true);
   if (changedKeys.includes('permissionDefaultMode') && next.permissionDefaultMode !== previous.permissionDefaultMode) {
     onPermissionDefaultModeChanged(next.permissionDefaultMode);
   }

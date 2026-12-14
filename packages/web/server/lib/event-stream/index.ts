@@ -9,7 +9,10 @@ export {
 
 export {
   resolveDeltaCoalesceWindowMs,
+  resolveDataSaverDeltaCoalesceWindowMs,
 } from './delta-coalescer.js';
+
+export { createEventStreamDataSaverState } from './data-saver.js';
 
 export {
   DEFAULT_UPSTREAM_STALL_TIMEOUT_MS,

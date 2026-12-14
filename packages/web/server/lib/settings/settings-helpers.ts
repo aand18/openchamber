@@ -235,8 +235,6 @@ export type SanitizedSettings = Partial<Record<BooleanSettingsKey, boolean>>
 
 export const isMessageSearchEnabled = (settings: SettingsDocument | null | undefined) => settings?.messageSearchEnabled !== false;
 
-export const isEventStreamDataSaverEnabled = (settings: SettingsDocument | null | undefined) => settings?.eventStreamDataSaver === true;
-
 export const createSettingsHelpers = (dependencies: SettingsHelpersDependencies) => {
   const {
     normalizePathForPersistence,

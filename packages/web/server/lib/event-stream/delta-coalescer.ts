@@ -20,6 +20,17 @@ export function resolveDeltaCoalesceWindowMs(env: NodeJS.ProcessEnv = process.en
   return value;
 }
 
+let warnedInvalidCoalesceEnv = false;
+
+export function resolveDataSaverDeltaCoalesceWindowMs(env: NodeJS.ProcessEnv = process.env, dataSaverEnabled = false) {
+  const warn = (message: string) => {
+    if (warnedInvalidCoalesceEnv) return;
+    warnedInvalidCoalesceEnv = true;
+    console.warn(message);
+  };
+  return resolveDeltaCoalesceWindowMs(env, warn, dataSaverEnabled);
+}
+
 const DELTA_EVENT_TYPES = new Set(['session.text.delta', 'session.reasoning.delta', 'session.tool.input.delta']);
 
 type DeltaEvent = Omit<StreamEvent, 'payload'> & {
@@ -68,7 +79,7 @@ export function createDeltaCoalescer({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
 }: CoalescerOptions) {
-  const resolveWindowMs = typeof windowMs === 'function' ? windowMs : () => windowMs ?? DELTA_COALESCE_WINDOW_MS;
+  const resolveWindowMs = windowMs instanceof Function ? windowMs : () => windowMs ?? DELTA_COALESCE_WINDOW_MS;
   const pending = new Map<string, PendingDelta>();
   let pendingChars = 0;
   let lastDeltaEmitAt = Number.NEGATIVE_INFINITY;
