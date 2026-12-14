@@ -7,6 +7,10 @@ import type { RelayTunnelClient, RelayTunnelWebSocket } from "@/lib/relay/tunnel
 import { clearRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken, setRuntimeUrlAuthToken } from "@/lib/runtime-auth"
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry"
 import { classifyStreamPayload, createEventPipeline } from "./event-pipeline"
+import {
+  COMPRESSED_WS_FIXTURE_PLAIN,
+  COMPRESSED_WS_FIXTURE_WIRE,
+} from "./event-stream-ws-frames.fixture"
 import type { UpstreamStream } from "./upstream-stream"
 
 const failAfter = (ms: number) => new Promise<never>((_, reject) => {
@@ -677,6 +681,64 @@ describe("createEventPipeline over the WebSocket transport", () => {
     } finally {
       pipeline.cleanup()
     }
+  })
+
+  test("delivers the same events from compressed frames as from a plain feed", async () => {
+    const runFeed = async (feedWire: (socket: RelayTunnelWebSocket) => void) => {
+      const paths: string[] = []
+      let socketOpened!: () => void
+      const opened = new Promise<void>((resolve) => { socketOpened = resolve })
+      let socket: RelayTunnelWebSocket | undefined
+      const tunnel: RelayTunnelClient = {
+        async fetch() { throw new Error("the WebSocket transport must not fetch") },
+        openWebSocket(pathWithQuery) {
+          paths.push(pathWithQuery)
+          socket = createFakeSocket()
+          socketOpened()
+          return socket
+        },
+        getStatus: () => ({ state: "connected" }),
+        subscribeStatus: () => () => undefined,
+        retry: () => undefined,
+        close: () => undefined,
+      }
+      adoptRelayTunnel({ relayUrl: "wss://relay.test", serverId: "fixture", hostEncPubJwk: {} }, tunnel)
+      const delivered: string[] = []
+      let activity = 0
+      let resolveDelivered!: () => void
+      const deliveredAll = new Promise<void>((resolve) => { resolveDelivered = resolve })
+      const pipeline = createEventPipeline({
+        sdk: createSdk([], () => undefined),
+        onEvents: (_directory, batch) => {
+          delivered.push(...batch.map(describeEvent))
+          if (delivered.length >= 2) resolveDelivered()
+        },
+        onStreamActivity: () => { activity += 1 },
+        transport: "ws",
+        heartbeatTimeoutMs: 1_000,
+      })
+      try {
+        await opened
+        expect(paths).toHaveLength(1)
+        if (!socket) throw new Error("the socket was not opened")
+        feedWire(socket)
+        await Promise.race([deliveredAll, failAfter(2_000)])
+        return { delivered, activity }
+      } finally {
+        pipeline.cleanup()
+      }
+    }
+
+    const wireBytes = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)).buffer
+    const compressed = await runFeed((socket) => {
+      for (const frame of COMPRESSED_WS_FIXTURE_WIRE) socket.onmessage?.({ data: wireBytes(frame) })
+    })
+    const plainRun = await runFeed((socket) => {
+      for (const frame of COMPRESSED_WS_FIXTURE_PLAIN) socket.onmessage?.({ data: frame })
+    })
+    expect(compressed.delivered).toEqual(plainRun.delivered)
+    expect(compressed.delivered).toEqual(["delta:hello ", "delta:world"])
+    expect(compressed.activity).toBe(plainRun.activity)
   })
 
   test("keeps a socket the server parked while OpenCode is away, and connects on its ready", async () => {

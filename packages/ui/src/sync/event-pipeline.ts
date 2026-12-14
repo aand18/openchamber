@@ -21,6 +21,7 @@ import { countSyncPerformance } from "./performance-diagnostics"
 import { createEventFlushClock } from "./event-flush-clock"
 import { coalesceKey, mergeCoalesced } from "./event-coalescing"
 import { globalEventWsQuery, messageStreamHeartbeatIntervalMs } from "./message-stream-heartbeat"
+import { createEventStreamWsFrameConsumer } from "./event-stream-ws-frames"
 import { acquireEventStreamWsAuthToken } from "./ws-auth-token"
 
 const BACKPRESSURE_MODE_MS = 10_000
@@ -63,17 +64,6 @@ export type EventPipeline = {
   cleanup: () => void
   reconnect: (reason?: string) => void
 }
-
-const wsFrameSchema = z.object({
-  type: z.enum(["ready", "event", "error", "backpressure", "upstream-unavailable"]),
-  replayReset: z.boolean().optional(),
-  replayed: z.boolean().optional(),
-  cursor: z.string().optional(),
-  payload: z.unknown().optional(),
-  eventId: z.string().optional(),
-  directory: z.string().optional(),
-  message: z.string().optional(),
-})
 
 const openchamberStatusSchema = z.object({
   type: z.literal("openchamber:session-status"),
@@ -624,6 +614,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         socket.onmessage = null
         socket.onerror = null
         socket.onclose = null
+        frames.close()
       }
 
       const settleResolve = () => {
@@ -658,22 +649,8 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
         // before sending the ready frame, clearing would cause log spam.
       }
 
-      socket.onmessage = (messageEvent) => {
-        noteStreamActivity()
-        streamErrorLogged = false
-
-        let raw: unknown
-        try {
-          raw = JSON.parse(String(messageEvent.data))
-        } catch (error) {
-          console.warn("[event-pipeline] Failed to parse WS frame", error)
-          return
-        }
-        const parsed = wsFrameSchema.safeParse(raw)
-        if (!parsed.success) return
-        const frame = parsed.data
-
-        if (frame.type === "ready") {
+      const frames = createEventStreamWsFrameConsumer({
+        onReady: (frame) => {
           if (frame.replayReset === true) lastEventId = undefined
           if (frame.replayed !== true && frame.cursor) lastEventId = frame.cursor
           opened = true
@@ -683,37 +660,37 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
           cancelReadyTimer()
           streamErrorLogged = false
           markConnected(frame.replayReset === true, frame.replayed === true)
-          return
-        }
-
-        if (frame.type === "error") {
-          const error = new Error(frame.message || "Message stream WebSocket error")
-          ;(error as Error & { reason?: string }).reason = `ws_error_frame:${frame.message || "unknown"}`
+        },
+        onErrorFrame: (message) => {
+          const error = new Error(message || "Message stream WebSocket error")
+          // SAFETY: the pipeline tags its own socket errors with a reason code; Error declares no such field.
+          ;(error as Error & { reason?: string }).reason = `ws_error_frame:${message || "unknown"}`
           setFallbackCode(error)
           settleReject(error)
           try {
             socket.close()
           } catch {
-            // ignore
+            void 0
           }
-          return
-        }
-
-        if (frame.type === "backpressure") {
+        },
+        onBackpressure: () => {
           backpressureUntil = Date.now() + BACKPRESSURE_MODE_MS
-          return
-        }
-
-        if (frame.type === "upstream-unavailable") {
+        },
+        onUpstreamUnavailable: () => {
           cancelReadyTimer()
           notifyDisconnected("ws_upstream_unavailable")
-          return
-        }
+        },
+        onEventFrame: (eventId, payload, directory) => {
+          if (eventId) lastEventId = eventId
+          enqueuePayload(payload, directory)
+        },
+      })
 
-        if (frame.eventId) {
-          lastEventId = frame.eventId
-        }
-        enqueuePayload(frame.payload, frame.directory)
+      socket.onmessage = (messageEvent) => {
+        noteStreamActivity()
+        streamErrorLogged = false
+        // SAFETY: the relay and native sockets deliver text frames as string and binary frames as ArrayBuffer (binaryType=arraybuffer).
+        frames.push(messageEvent.data as string | ArrayBuffer)
       }
 
       socket.onerror = () => {

@@ -77,6 +77,10 @@ Hidden or offline clients use the long retry cap to avoid repeated probes of an 
 
 A browser WebSocket cannot send an Authorization header, so its query token must be valid before opening. An unminted or expiring token opens an unauthenticated socket and causes repeated rejected upgrades; a close before open invalidates the cached token for the next attempt. VS Code uses HTTP/SSE because its webview bridge supplies no WebSocket transport.
 
+### Why event-stream frame decoding is a per-connection module and compression is client-announced
+
+The global event WebSocket can deliver plain JSON text frames or tagged binary frames compressed with deflate. `event-stream-ws-frames.ts` owns that intake: it validates frames against the wire schema, decodes binary frames through one persistent `DecompressionStream('deflate-raw')` per connection (the server compresses with context takeover across frames, so decoding must keep the window too), and dispatches by frame type to handlers the pipeline provides. The client announces `z=deflate-stream` only when its runtime has Compression Streams; the server decides whether to honor the announcement (data-saver setting, default off), so old clients and an off setting receive byte-identical plain frames with no settings round trip before the handshake. The wire format and its invariants are owned server-side (`packages/web/server/lib/event-stream/DOCUMENTATION.md`).
+
 ### Why archive batches exclude linked sessions and not every bulk selection
 
 Ordinary sessions archive together per directory with one request and one reconciliation per store, avoiding a round trip and subscriber publication for every session. Review and BTW links require changes to a second session, so they retain the individual path; unknown records do too. An unsupported or unreadable batch answer falls back to individual requests without claiming empty success.
@@ -268,6 +272,7 @@ The VS Code queue gate and its live inputs are documented in
 | `input-store.ts` | Draft input state, attached files, synthetic parts, pending guest attach, destination-scoped fork replay handoff, the address the composer publishes (inline drafts and attachments), and what a native share or the Dictate quick action left for one new-session draft | Attachments and fork replay target runtime + directory + session; the published address is the composer's own session or `/btw` fork; share content and a dictation request are bound to the draft id they were requested for and are taken only by the composer rendering that draft; other pending input is app UI state |
 | `selection-store.ts` | Model/agent/variant selections | App UI state |
 | `voice-store.ts` | Voice state | App UI state |
+| `event-stream-ws-frames.ts` | Global event WS frame intake: wire-schema validation, per-connection deflate-raw inflate of tagged binary frames, type-based dispatch to pipeline handlers | One consumer per event-stream WS connection |
 
 Pending text keeps column insertions and session-keyed restores in separate
 mailboxes, so a quote or plugin insertion cannot overwrite a waiting revert.
